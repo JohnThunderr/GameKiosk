@@ -11,7 +11,7 @@ Turns a Windows 10/11 PC into a locked game station: one website runs full scree
 | Program | Used by | Purpose |
 | --- | --- | --- |
 | `KioskUser.exe` | Customer, on each station | Setup window (install, update, uninstall) and the kiosk itself |
-| `KioskAdmin.exe` | Supplier, in the office | Window with three tabs: approve a password reset, publish a version / website / master password, settings. Signs and uploads to GitHub itself |
+| `KioskAdmin.exe` | Supplier, in the office | Window with four tabs: station overview, approve a password reset, publish a version / website / master password, settings. Signs and uploads to GitHub itself |
 
 ## Features
 
@@ -25,6 +25,7 @@ Turns a Windows 10/11 PC into a locked game station: one website runs full scree
 | Remote website change | Through a signed release, without a new program version |
 | Password recovery | "Forgot password?" shows a Station ID; a signed approval for that station unlocks it once, before it expires |
 | Master password | Unlocks any station without internet; set and changed remotely through a signed release; stored as a PBKDF2 hash |
+| Station reporting | Each station reports version, pending download, last contact and website to an Azure Table (write-only SAS); KioskAdmin lists them and flags outdated or offline stations |
 | Controllers | Xbox and PlayStation controllers work through the browser Gamepad API; no extra software |
 | Install | Single exe, no installer framework; current user only; uninstall restores every setting |
 

@@ -8,7 +8,7 @@ Everything else (programs, source code, update-key.pub) is public.
 -------------------
 KioskUser.exe    Stations. Installer and kiosk in one file. Your public key is built in.
                  Install folder on the station: %LOCALAPPDATA%\KioskUser
-KioskAdmin.exe   Your office PC. Window with three tabs: Unlock station, Publish, Settings.
+KioskAdmin.exe   Your office PC. Window with four tabs: Stations, Unlock station, Publish, Settings.
                  Signs everything with your private key and uploads it to GitHub itself.
 
 
@@ -34,12 +34,41 @@ c) Start KioskAdmin.exe -> Settings tab:
 
 d) Turn on two-factor authentication for the GitHub account.
 
+e) Station list (Azure Table, about EUR 0.01 per month) - stations report themselves:
+   Azure portal -> Storage accounts -> Create
+     Name e.g. gamekioskstatus, Region West Europe, Performance Standard, Redundancy LRS.
+   Storage account -> Storage browser -> Tables -> Add table -> name: stations
+   Storage account -> Security + networking -> Shared access signature:
+     Link 1, for the stations:
+       Allowed services: Table only        Allowed resource types: Object only
+       Allowed permissions: Add, Update    Expiry: 5 years ahead    Protocol: HTTPS only
+       Generate SAS -> copy "Table service SAS URL"
+       -> KioskAdmin Settings -> "Station reports" box
+     Link 2, for KioskAdmin:
+       Allowed services: Table only        Allowed resource types: Container, Object
+       Allowed permissions: Read, Delete   Expiry: 5 years ahead    Protocol: HTTPS only
+       Generate SAS -> copy "Table service SAS URL"
+       -> KioskAdmin Settings -> "Station list" box
+   Then Publish tab -> "Publish settings only": stations receive link 1 at their next
+   check and appear on the Stations tab within an hour (or right after a restart).
+   Link 1 is visible in the public repository: someone could add fake rows to the list,
+   but cannot read it, delete it or control a station. Keep link 2 private.
+   Calendar reminder: renew both links before they expire (new links, Publish settings).
+
 
 3. DAILY USE
 ------------
+Station overview:
+   Stations tab -> Refresh. One row per station: version, a downloaded version waiting to
+   install, last contact, website, master password set.
+   Orange = older than the version you last published. Gray = no contact for 3 hours.
+   Stations report at start, after downloading or installing an update, when unlocked,
+   and every hour.
+
 Forgotten station password (station has internet):
    Staff: Ctrl+Shift+F12 -> "Forgot password?" -> read you the 6-character Station ID.
-   You:   Unlock station tab -> type the Station ID -> "Approve unlock".
+   You:   Stations tab -> select the station -> "Unlock selected"
+          (or Unlock station tab -> type the Station ID -> "Approve unlock").
    The station unlocks within about 5 minutes and opens setup for a new password.
    Each approval works once, for that station only, and expires (24 h by default).
    Now and then: "Remove old approvals".
@@ -49,11 +78,11 @@ Forgotten station password (no internet) - master password:
    they set a new station password. Afterwards change the master password (Publish tab).
 
 Change the website:
-   Publish tab -> edit "Website" -> "Publish website / master password".
+   Publish tab -> edit "Website" -> "Publish settings only".
 
 Set or change the master password:
    Publish tab -> tick "Change the master password" -> type it twice ->
-   "Publish website / master password".
+   "Publish settings only".
    Stations learn it at their next online check (at start and every 6 hours).
    A new station knows it only after it has been online once.
 
