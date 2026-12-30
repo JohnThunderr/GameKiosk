@@ -14,6 +14,7 @@
 //  - Master password (set by the supplier through a signed release) also unlocks, without internet
 //  - "Forgot password?" shows the Station ID; a signed approval from the supplier unlocks it
 //  - Checks a GitHub folder for signed updates (program and/or website); installs at next start or 05:00
+//  - Reports its status (version, downloads, last seen) to the supplier's Azure Table, if configured
 //  - Writes events and errors to kiosk.log next to the exe
 using System;
 using System.Collections.Generic;
@@ -33,12 +34,12 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("KioskUser")]
 [assembly: AssemblyProduct("KioskUser")]
-[assembly: AssemblyVersion("1.0.2.0")]
+[assembly: AssemblyVersion("1.0.3.0")]
 
 public static class KioskUser
 {
     // ---------- shared ----------
-    public const string AppVersion = "1.0.2";
+    public const string AppVersion = "1.0.3";
     // Supplier's public signing key (from KioskAdmin). Only files signed with the matching private key are accepted.
     private const string EmbeddedPublicKey = "<RSAKeyValue><Modulus>1Acb/QG3f+kr55LkIibunQacLcr2U3r7/AsQmcUbZjXy9MdvF8nZbsMj5HBw6BnTBji9Eqg6kaMclGMS3I895qvia/RPKTJO8zUjM0bFwhMwfoAuBsb33161EXhS0DYTa184MrIlj0TeSX0TisCgPbHFU2Ay2vnIfFNKCgBtHQttq38qdoS9zcElMs1PqV2X1NGm2mTrlYlU3c2RMLaGN4fhciGNebNWZWq8y4yzWOxt+X0uVm6fJSp8+ToQdBZCCvbwhYihKckgoqPDK5ygha1M4rFYF9g+Bf4/EUWVgnY8xlsaDCEcGGX7F1mVrKoDGaESWzuRcOecIA7K3l0eiQ==</Modulus><Exponent>AQAB</Exponent></RSAKeyValue>";
     private const string DefaultUrl = "https://nfsu2.xyz";
@@ -59,7 +60,7 @@ public static class KioskUser
     private static string HealthyFlag { get { return Path.Combine(UpdateDir, "healthy.flag"); } }
     private static string ShortcutPath { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "Start kiosk.lnk"); } }
 
-    private static readonly string[] ConfigOrder = { "Url", "Browser", "Salt", "Hash", "StationId", "UpdateBase", "GitHubToken", "Master", "LastSerial", "UsedNonces" };
+    private static readonly string[] ConfigOrder = { "Url", "Browser", "Salt", "Hash", "StationId", "UpdateBase", "GitHubToken", "Master", "ReportUrl", "LastSerial", "UsedNonces", "InstalledVersion", "InstalledAt" };
 
     [STAThread]
     public static void Main(string[] args)
@@ -101,6 +102,19 @@ public static class KioskUser
         File.WriteAllLines(tmp, lines.ToArray(), Signing.Utf8NoBom);
         if (File.Exists(ConfigPath)) File.Delete(ConfigPath);
         File.Move(tmp, ConfigPath);
+    }
+
+    private static readonly object _cfgLock = new object();
+
+    private static void SetConfigValue(string key, string value)
+    {
+        lock (_cfgLock)
+        {
+            Dictionary<string, string> c = ReadConfig();
+            if (Signing.Get(c, key) == value) return;
+            c[key] = value;
+            WriteConfig(c);
+        }
     }
 
     private static string HashPassword(string salt, string pw)
@@ -468,7 +482,10 @@ public static class KioskUser
     private static IntPtr _browserWnd = IntPtr.Zero;
     private static DateTime _nextAttempt = DateTime.MinValue;
     private static string _browser, _procName, _url, _dataDir, _salt, _hash, _stationId, _updateBase, _pubKey, _token;
-    private static volatile string _master;
+    private static volatile string _master, _reportUrl, _stagedVersion = "";
+    private static string _installedAt = "";
+    private static volatile string _nextReportEvent = "started";
+    private static System.Threading.Timer _reportTimer;
 
     private static void RunKiosk(bool updatedStart)
     {
@@ -499,6 +516,13 @@ public static class KioskUser
         if (!_updateBase.EndsWith("/")) _updateBase += "/";
         _pubKey = EmbeddedPublicKey;
         _master = Signing.Get(cfg, "Master");
+        _reportUrl = Signing.Get(cfg, "ReportUrl");
+        if (Signing.Get(cfg, "InstalledVersion") != AppVersion)
+        {
+            SetConfigValue("InstalledVersion", AppVersion);
+            SetConfigValue("InstalledAt", DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture));
+        }
+        _installedAt = Signing.Get(ReadConfig(), "InstalledAt");
         _token = Signing.Get(cfg, "GitHubToken");
         _procName = Path.GetFileNameWithoutExtension(_browser);
         _dataDir = Path.Combine(InstallDir, "BrowserData");
@@ -526,10 +550,13 @@ public static class KioskUser
 
         if (_pubKey != null)
             _updateTimer = new System.Threading.Timer(CheckForUpdates, null, 60000, 6 * 3600 * 1000);
+        _nextReportEvent = updatedStart ? "updated" : "started";
+        _reportTimer = new System.Threading.Timer(delegate { SendReport(null); }, null, 15000, 3600 * 1000);
 
         EnsureBrowser();
         Application.Run();
         SystemEvents.SessionSwitch -= OnSessionSwitch;
+        SendReport("unlocked");   // after the desktop is back; takes at most 20 s
         Log("Kiosk unlocked and closed");
     }
 
@@ -774,10 +801,10 @@ public static class KioskUser
             if (!Signing.Get(m, "Type").Equals("Release", StringComparison.OrdinalIgnoreCase)) return;
             long serial = ParseLong(Signing.Get(m, "Serial"));
             long last = ParseLong(Signing.Get(ReadConfig(), "LastSerial"));
-            if (serial <= last || serial <= StagedSerial()) return;   // nothing new
-
-            string newMaster = Signing.Get(m, "Master");
-            if (newMaster.Length > 0 && newMaster != _master) { _master = newMaster; Log("Master password updated by release " + serial); }
+            // Master password and report address take effect at once. For the release already applied
+            // (serial == last, e.g. applied by an older version that did not know them) they are saved too.
+            if (serial >= last) ApplyLiveSettings(m, serial, serial == last);
+            if (serial <= last || serial <= StagedSerial()) { SendReport("online"); return; }   // nothing new
 
             Directory.CreateDirectory(UpdateDir);
             string version = Signing.Get(m, "Version");
@@ -794,11 +821,100 @@ public static class KioskUser
             }
             File.WriteAllText(StagedSig, sig);
             File.WriteAllBytes(StagedManifest, manifest);   // written last: marks the stage complete
+            if (Signing.IsNewer(version, AppVersion)) _stagedVersion = version;
             Log("Update downloaded: serial " + serial + ", version " + version +
                 (Signing.Get(m, "Url").Length > 0 ? ", website " + Signing.Get(m, "Url") : "") + " - installs at next start or 05:00");
+            SendReport("downloaded");
         }
         catch (Exception ex) { Log("Update check failed: " + ex.Message); }
         finally { Interlocked.Exchange(ref _checking, 0); }
+    }
+
+    private static void ApplyLiveSettings(Dictionary<string, string> m, long serial, bool persist)
+    {
+        string newMaster = Signing.Get(m, "Master");
+        if (newMaster.Length > 0 && newMaster != _master)
+        {
+            _master = newMaster;
+            if (persist) SetConfigValue("Master", newMaster);
+            Log("Master password updated by release " + serial);
+        }
+        string newReport = Signing.Get(m, "ReportUrl");
+        if (newReport.StartsWith("https://", StringComparison.OrdinalIgnoreCase) && newReport != _reportUrl)
+        {
+            _reportUrl = newReport;
+            if (persist) SetConfigValue("ReportUrl", newReport);
+            Log("Status reporting address updated by release " + serial);
+        }
+    }
+
+    // ---------- status report to the supplier (Azure Table, insert-or-replace one row per station) ----------
+    private static string JsonString(string v)
+    {
+        StringBuilder sb = new StringBuilder("\"");
+        foreach (char c in v ?? "")
+        {
+            if (c == '"' || c == '\\') { sb.Append('\\'); sb.Append(c); }
+            else if (c < ' ') sb.Append("\\u" + ((int)c).ToString("x4", CultureInfo.InvariantCulture));
+            else sb.Append(c);
+        }
+        return sb.Append('"').ToString();
+    }
+
+    public static string EntityUrl(string reportUrl, string stationId)
+    {
+        int q = reportUrl.IndexOf('?');
+        string baseUrl = q < 0 ? reportUrl : reportUrl.Substring(0, q);
+        string query = q < 0 ? "" : reportUrl.Substring(q);
+        if (baseUrl.EndsWith("/stations", StringComparison.OrdinalIgnoreCase)) baseUrl = baseUrl.Substring(0, baseUrl.Length - "stations".Length);
+        if (!baseUrl.EndsWith("/")) baseUrl += "/";
+        return baseUrl + "stations(PartitionKey='station',RowKey='" + Uri.EscapeDataString(stationId) + "')" + query;
+    }
+
+    public static string ReportJson(string evt)
+    {
+        string[][] f = {
+            new string[] { "Computer", Environment.MachineName },
+            new string[] { "Version", AppVersion },
+            new string[] { "Downloaded", _stagedVersion },
+            new string[] { "Event", evt },
+            new string[] { "LastSeen", DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture) },
+            new string[] { "InstalledAt", _installedAt },
+            new string[] { "Website", _url },
+            new string[] { "MasterSet", string.IsNullOrEmpty(_master) ? "no" : "yes" },
+            new string[] { "Windows", Environment.OSVersion.VersionString }
+        };
+        StringBuilder sb = new StringBuilder("{");
+        for (int i = 0; i < f.Length; i++)
+        {
+            if (i > 0) sb.Append(',');
+            sb.Append(JsonString(f[i][0])).Append(':').Append(JsonString(f[i][1]));
+        }
+        return sb.Append('}').ToString();
+    }
+
+    // evt == null: the event waiting to be reported (started / updated), then "online"
+    private static void SendReport(string evt)
+    {
+        string url = _reportUrl;
+        if (string.IsNullOrEmpty(url) || string.IsNullOrEmpty(_stationId)) return;
+        if (evt == null) { evt = _nextReportEvent; _nextReportEvent = "online"; }
+        try
+        {
+            byte[] body = Encoding.UTF8.GetBytes(ReportJson(evt));
+            HttpWebRequest req = (HttpWebRequest)WebRequest.Create(EntityUrl(url, _stationId));
+            req.Method = "PUT";   // insert or replace
+            req.ContentType = "application/json";
+            req.Accept = "application/json;odata=nometadata";
+            req.Headers["x-ms-version"] = "2019-02-02";
+            req.Headers["DataServiceVersion"] = "3.0;NetFx";
+            req.Headers["MaxDataServiceVersion"] = "3.0;NetFx";
+            req.Timeout = 20000;
+            req.ContentLength = body.Length;
+            using (Stream st = req.GetRequestStream()) st.Write(body, 0, body.Length);
+            using (WebResponse resp = req.GetResponse()) { }
+        }
+        catch (Exception ex) { Log("Status report failed (" + evt + "): " + ex.Message); }
     }
 
     // UI thread. Applies settings from a staged, verified manifest; hands over to a new program version if there is one.
@@ -814,10 +930,13 @@ public static class KioskUser
 
             Dictionary<string, string> m = Signing.ParseKv(Encoding.UTF8.GetString(mb));
             long serial = ParseLong(Signing.Get(m, "Serial"));
+            Monitor.Enter(_cfgLock);
+            bool urlChanged = false;
+            try
+            {
             Dictionary<string, string> cfg = ReadConfig();
             if (serial <= ParseLong(Signing.Get(cfg, "LastSerial"))) { ClearStaged(); return false; }
 
-            bool urlChanged = false;
             string newUrl = Signing.Get(m, "Url");
             if (newUrl.Length > 0 && newUrl != _url)
             {
@@ -830,10 +949,14 @@ public static class KioskUser
             { cfg["UpdateBase"] = newBase; _updateBase = newBase.EndsWith("/") ? newBase : newBase + "/"; }
             string masterFromRelease = Signing.Get(m, "Master");
             if (masterFromRelease.Length > 0) { cfg["Master"] = masterFromRelease; _master = masterFromRelease; }
+            string reportFromRelease = Signing.Get(m, "ReportUrl");
+            if (reportFromRelease.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) { cfg["ReportUrl"] = reportFromRelease; _reportUrl = reportFromRelease; }
             string newToken = Signing.Get(m, "Token");
             if (newToken.Length > 0 && newToken != _token) { cfg["GitHubToken"] = newToken; _token = newToken; Log("Repository access token replaced by update"); }
             cfg["LastSerial"] = serial.ToString(CultureInfo.InvariantCulture);
             WriteConfig(cfg);
+            }
+            finally { Monitor.Exit(_cfgLock); }
 
             string version = Signing.Get(m, "Version");
             bool exeReady = Signing.IsNewer(version, AppVersion) && File.Exists(StagedExe) &&
@@ -857,6 +980,7 @@ public static class KioskUser
         Log("Installing update " + version);
         if (_timer != null) _timer.Stop();
         if (_updateTimer != null) _updateTimer.Dispose();
+        if (_reportTimer != null) _reportTimer.Dispose();
         if (_hookThreadId != 0) PostThreadMessage(_hookThreadId, WM_QUIT, IntPtr.Zero, IntPtr.Zero);
         try { File.Delete(HealthyFlag); } catch { }
 
@@ -1056,12 +1180,15 @@ public static class KioskUser
         if (exp < DateTime.UtcNow) { msg = "Approval has expired - ask the supplier for a new one"; return false; }
         if (exp > DateTime.UtcNow.AddDays(8)) return false;
         string nonce = Signing.Get(t, "Nonce");
-        Dictionary<string, string> cfg = ReadConfig();
-        string used = Signing.Get(cfg, "UsedNonces");
-        if (nonce.Length == 0 || ("," + used + ",").Contains("," + nonce + ","))
-        { msg = "Approval was already used - ask the supplier for a new one"; return false; }
-        cfg["UsedNonces"] = used.Length == 0 ? nonce : used + "," + nonce;
-        WriteConfig(cfg);
+        lock (_cfgLock)
+        {
+            Dictionary<string, string> cfg = ReadConfig();
+            string used = Signing.Get(cfg, "UsedNonces");
+            if (nonce.Length == 0 || ("," + used + ",").Contains("," + nonce + ","))
+            { msg = "Approval was already used - ask the supplier for a new one"; return false; }
+            cfg["UsedNonces"] = used.Length == 0 ? nonce : used + "," + nonce;
+            WriteConfig(cfg);
+        }
         msg = "Approved";
         return true;
     }
@@ -1070,6 +1197,7 @@ public static class KioskUser
     {
         _timer.Stop();
         if (_updateTimer != null) _updateTimer.Dispose();
+        if (_reportTimer != null) _reportTimer.Dispose();
         if (_hookThreadId != 0) PostThreadMessage(_hookThreadId, WM_QUIT, IntPtr.Zero, IntPtr.Zero);
         SetUserRestrictions(false);
         SetTaskbarHidden(false);

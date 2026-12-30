@@ -1,4 +1,5 @@
 // KioskAdmin - the supplier's program for GameKiosk (office PC only).
+//   Stations       : every station's reported version, downloads and last contact (Azure Table)
 //   Unlock station : approve a forgotten password for one station (one-time, expiring)
 //   Publish        : publish a new KioskUser version, or change the website / master password
 //   Settings       : GitHub repository + access token, signing key file
@@ -18,7 +19,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("KioskAdmin")]
 [assembly: AssemblyProduct("GameKiosk")]
-[assembly: AssemblyVersion("1.0.2.0")]
+[assembly: AssemblyVersion("1.0.3.0")]
 
 public static class KioskAdmin
 {
@@ -114,27 +115,121 @@ public static class KioskAdmin
         _form.StartPosition = FormStartPosition.CenterScreen;
         _form.FormBorderStyle = FormBorderStyle.FixedSingle;
         _form.MaximizeBox = false;
-        _form.ClientSize = new Size(560, 520);
+        _form.ClientSize = new Size(610, 620);
         _form.Font = new Font("Segoe UI", 9f);
 
         TabControl tabs = new TabControl();
-        tabs.SetBounds(10, 10, 540, 330);
+        tabs.SetBounds(10, 10, 590, 400);
+        tabs.TabPages.Add(StationsTab(tabs));
         tabs.TabPages.Add(UnlockTab());
         tabs.TabPages.Add(PublishTab());
         tabs.TabPages.Add(SettingsTab());
         _form.Controls.Add(tabs);
 
-        _form.Controls.Add(L("Activity", 12, 348, 200));
+        _form.Controls.Add(L("Activity", 12, 416, 200));
         _log = new TextBox();
         _log.Multiline = true; _log.ReadOnly = true; _log.ScrollBars = ScrollBars.Vertical;
-        _log.SetBounds(10, 368, 540, 142);
+        _log.SetBounds(10, 436, 590, 174);
         _form.Controls.Add(_log);
 
         if (GetToken().Length == 0 || !File.Exists(S("KeyFile")))
         {
-            tabs.SelectedIndex = 2;
+            tabs.SelectedIndex = 3;
             Log("First start: enter the GitHub token and select the signing key on the Settings tab.");
         }
+    }
+
+    private static TabPage StationsTab(TabControl tabs)
+    {
+        TabPage p = new TabPage("Stations");
+        ListView lv = new ListView();
+        lv.View = View.Details; lv.FullRowSelect = true; lv.GridLines = true; lv.MultiSelect = false; lv.HideSelection = false;
+        lv.SetBounds(8, 8, 566, 284);
+        string[] cols = { "Station", "Computer", "Version", "Downloaded", "Last seen", "Website", "Master" };
+        int[] widths = { 70, 105, 58, 78, 120, 90, 50 };
+        for (int i = 0; i < cols.Length; i++) lv.Columns.Add(cols[i], widths[i]);
+        p.Controls.Add(lv);
+
+        Button refresh = B("Refresh", 8, 300, 110);
+        Button unlock = B("Unlock selected", 128, 300, 140);
+        Button remove = B("Remove selected", 278, 300, 140);
+        p.Controls.Add(refresh); p.Controls.Add(unlock); p.Controls.Add(remove);
+        Label legend = L("", 8, 336, 566); legend.ForeColor = SystemColors.GrayText;
+        p.Controls.Add(legend);
+
+        MethodInvoker load = delegate
+        {
+            RunTask("Loading stations", delegate
+            {
+                List<Dictionary<string, object>> rows = StationTable.List(ListUrlOrThrow());
+                rows.Sort(delegate(Dictionary<string, object> a, Dictionary<string, object> b) { return string.Compare(V(a, "RowKey"), V(b, "RowKey"), StringComparison.Ordinal); });
+                string latest = S("PublishedVersion");
+                _form.BeginInvoke((MethodInvoker)delegate
+                {
+                    lv.BeginUpdate();
+                    lv.Items.Clear();
+                    int offline = 0, behind = 0;
+                    foreach (Dictionary<string, object> r in rows)
+                    {
+                        DateTime seen;
+                        bool hasSeen = DateTime.TryParse(V(r, "LastSeen"), CultureInfo.InvariantCulture,
+                                                         DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out seen);
+                        string seenText = hasSeen ? seen.ToLocalTime().ToString("dd.MM HH:mm") + " (" + Ago(DateTime.UtcNow - seen) + ")" : "";
+                        ListViewItem it = new ListViewItem(new string[] {
+                            V(r, "RowKey"), V(r, "Computer"), V(r, "Version"), V(r, "Downloaded"), seenText, V(r, "Website"), V(r, "MasterSet") });
+                        it.ToolTipText = "Event: " + V(r, "Event") + "  Installed: " + V(r, "InstalledAt") + "  " + V(r, "Windows");
+                        if (latest.Length > 0 && Signing.IsNewer(latest, V(r, "Version"))) { it.BackColor = Color.FromArgb(255, 235, 205); behind++; }
+                        if (!hasSeen || (DateTime.UtcNow - seen).TotalHours > 3) { it.ForeColor = Color.Gray; offline++; }
+                        lv.Items.Add(it);
+                    }
+                    lv.EndUpdate();
+                    lv.ShowItemToolTips = true;
+                    legend.Text = rows.Count + " station(s)" + (latest.Length > 0 ? ", latest published " + latest : "") +
+                                  ".  Orange = older version (" + behind + ").  Gray = not seen for 3 h (" + offline + ").";
+                });
+                Log("Loaded " + rows.Count + " station(s).");
+            });
+        };
+
+        refresh.Click += delegate { load(); };
+        tabs.SelectedIndexChanged += delegate { if (tabs.SelectedTab == p && S("ListUrl").Length > 0) load(); };
+        unlock.Click += delegate
+        {
+            if (lv.SelectedItems.Count == 0) { MessageBox.Show(_form, "Select a station first.", "KioskAdmin"); return; }
+            string id = lv.SelectedItems[0].Text;
+            if (MessageBox.Show(_form, "Approve an unlock for station " + id + " (" + lv.SelectedItems[0].SubItems[1].Text + ")?\n\n" +
+                                "Staff must have the \"Forgot password\" window open on that station.",
+                                "KioskAdmin", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            RunTask("Approving unlock for station " + id, delegate { ApproveUnlock(id, 24); });
+        };
+        remove.Click += delegate
+        {
+            if (lv.SelectedItems.Count == 0) { MessageBox.Show(_form, "Select a station first.", "KioskAdmin"); return; }
+            string id = lv.SelectedItems[0].Text;
+            if (MessageBox.Show(_form, "Remove station " + id + " from the list?\n\nIf it is still running, it appears again at its next report.",
+                                "KioskAdmin", MessageBoxButtons.YesNo) != DialogResult.Yes) return;
+            RunTask("Removing station " + id, delegate { StationTable.Delete(ListUrlOrThrow(), id); Log("Removed " + id + ". Click Refresh."); });
+        };
+        _actions.Add(refresh); _actions.Add(unlock); _actions.Add(remove);
+        if (S("ListUrl").Length > 0) _form.Shown += delegate { load(); };
+        return p;
+    }
+
+    private static string ListUrlOrThrow()
+    {
+        string u = S("ListUrl");
+        if (u.Length == 0) throw new Exception("No station list address. Enter the Azure Table SAS URL (Read, Delete) on the Settings tab.");
+        return u;
+    }
+
+    private static string V(Dictionary<string, object> d, string key) { object v; return d.TryGetValue(key, out v) && v != null ? v.ToString() : ""; }
+
+    private static string Ago(TimeSpan t)
+    {
+        if (t.TotalMinutes < 1) return "now";
+        if (t.TotalHours < 1) return (int)t.TotalMinutes + " min ago";
+        if (t.TotalDays < 1) return (int)t.TotalHours + " h ago";
+        return (int)t.TotalDays + " d ago";
     }
 
     private static TabPage UnlockTab()
@@ -204,8 +299,9 @@ public static class KioskAdmin
         Label ver = L("", 14, 222, 500); ver.ForeColor = SystemColors.GrayText;
         p.Controls.Add(ver);
 
-        Button pubSettings = B("Publish website / master password", 14, 252, 240);
+        Button pubSettings = B("Publish settings only", 14, 252, 240);
         Button pubVersion = B("Publish new version", 274, 252, 240);
+        p.Controls.Add(L("Settings = website, master password and the status-report address (Settings tab).", 14, 290, 520));
         p.Controls.Add(pubSettings); p.Controls.Add(pubVersion);
 
         browse.Click += delegate
@@ -240,7 +336,7 @@ public static class KioskAdmin
             string exePath = exe.Text.Trim();
             if (withExe && !File.Exists(exePath)) { MessageBox.Show(_form, "Select the new KioskUser.exe first.", "KioskAdmin"); return; }
 
-            string what = withExe ? "version " + ExeVersion(exePath) : "website and master password";
+            string what = withExe ? "version " + ExeVersion(exePath) : "settings (website, master password, reporting)";
             if (MessageBox.Show(_form, "Publish " + what + " to all stations?\n\nWebsite: " + website +
                                 (changeMaster.Checked ? "\nMaster password: changed" : ""),
                                 "KioskAdmin", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
@@ -295,9 +391,25 @@ public static class KioskAdmin
 
         p.Controls.Add(L("Keep one offline copy of the key file (USB stick). Never upload or share it.", 14, 204, 500));
 
-        Button newKey = B("Create new key...", 14, 250, 150);
+        Button newKey = B("Create new key...", 14, 228, 150);
         p.Controls.Add(newKey);
-        p.Controls.Add(L("Only if the key is lost. Stations must then be reinstalled.", 174, 257, 340));
+        p.Controls.Add(L("Only if the key is lost. Stations must then be reinstalled.", 174, 235, 360));
+
+        p.Controls.Add(L("Station reports - Azure Table SAS URL for stations (permissions: Add, Update)", 14, 268, 560));
+        TextBox repW = T(14, 288, 560, S("ReportUrl"), false);
+        p.Controls.Add(L("Station list - Azure Table SAS URL for KioskAdmin (permissions: Read, Delete)", 14, 318, 560));
+        TextBox repR = T(14, 338, 560, S("ListUrl"), false);
+        p.Controls.Add(repW); p.Controls.Add(repR);
+        repW.Leave += delegate
+        {
+            string v = repW.Text.Trim();
+            if (v != S("ReportUrl"))
+            {
+                _settings["ReportUrl"] = v; SaveSettings();
+                Log("Report address saved. Publish tab -> \"Publish settings only\" sends it to the stations.");
+            }
+        };
+        repR.Leave += delegate { _settings["ListUrl"] = repR.Text.Trim(); SaveSettings(); };
 
         test.Click += delegate
         {
@@ -451,13 +563,15 @@ public static class KioskAdmin
         m.Append("ExeSha256=" + exeSha + "\n");
         m.Append("Url=" + website + "\n");
         if (master.Length > 0) m.Append("Master=" + master + "\n");
+        if (S("ReportUrl").Length > 0) m.Append("ReportUrl=" + S("ReportUrl") + "\n");
         byte[] manifest = Signing.Utf8NoBom.GetBytes(m.ToString());
 
         Dictionary<string, byte[]> files = new Dictionary<string, byte[]>();
         if (exe != null) files["stable/KioskUser.exe"] = exe;
         files["stable/manifest.txt"] = manifest;
         files["stable/manifest.sig"] = Encoding.ASCII.GetBytes(Signing.Sign(manifest, privateKey));
-        hub.Commit(exe != null ? "Release " + version : "Settings: website / master password", files, new List<string>());
+        hub.Commit(exe != null ? "Release " + version : "Settings: website / master password / reporting", files, new List<string>());
+        _settings["PublishedVersion"] = version;
         Log("Published. Stations pick it up within 6 hours and apply it at their next start or at 05:00.");
     }
 }
@@ -587,5 +701,83 @@ public class GitHub
         refReq["sha"] = commit;
         refReq["force"] = false;
         Call("PATCH", "/git/refs/heads/" + _branch, refReq);
+    }
+}
+
+// ---------------------------------------------------------------------- Azure Table with SAS (station status)
+public static class StationTable
+{
+    private static void Split(string sasUrl, out string baseUrl, out string query)
+    {
+        int q = sasUrl.IndexOf('?');
+        baseUrl = q < 0 ? sasUrl : sasUrl.Substring(0, q);
+        query = q < 0 ? "" : sasUrl.Substring(q + 1);
+        if (baseUrl.EndsWith("/stations", StringComparison.OrdinalIgnoreCase)) baseUrl = baseUrl.Substring(0, baseUrl.Length - "stations".Length);
+        if (!baseUrl.EndsWith("/")) baseUrl += "/";
+    }
+
+    private static HttpWebRequest Request(string url, string method)
+    {
+        HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
+        req.Method = method;
+        req.Accept = "application/json;odata=nometadata";
+        req.Headers["x-ms-version"] = "2019-02-02";
+        req.Headers["DataServiceVersion"] = "3.0;NetFx";
+        req.Headers["MaxDataServiceVersion"] = "3.0;NetFx";
+        req.Timeout = 30000;
+        return req;
+    }
+
+    private static string Describe(WebException ex)
+    {
+        HttpWebResponse r = ex.Response as HttpWebResponse;
+        if (r == null) return "No connection to Azure: " + ex.Message;
+        int code = (int)r.StatusCode;
+        if (code == 403) return "Azure refused the station list address (403): wrong permissions or expired. Create a new SAS URL with Read and Delete.";
+        if (code == 404) return "Table \"stations\" not found (404). Create it in the storage account.";
+        return "Azure error " + code + ": " + r.StatusDescription;
+    }
+
+    public static List<Dictionary<string, object>> List(string sasUrl)
+    {
+        string baseUrl, query;
+        Split(sasUrl, out baseUrl, out query);
+        JavaScriptSerializer js = new JavaScriptSerializer();
+        js.MaxJsonLength = int.MaxValue;
+        List<Dictionary<string, object>> rows = new List<Dictionary<string, object>>();
+        string next = "";
+        for (int page = 0; page < 50; page++)
+        {
+            HttpWebRequest req = Request(baseUrl + "stations()?" + query + next, "GET");
+            string json, npk, nrk;
+            try
+            {
+                using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
+                using (StreamReader sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+                {
+                    json = sr.ReadToEnd();
+                    npk = resp.Headers["x-ms-continuation-NextPartitionKey"];
+                    nrk = resp.Headers["x-ms-continuation-NextRowKey"];
+                }
+            }
+            catch (WebException ex) { throw new Exception(Describe(ex)); }
+            Dictionary<string, object> d = (Dictionary<string, object>)js.DeserializeObject(json);
+            object v;
+            if (d.TryGetValue("value", out v) && v is object[])
+                foreach (object o in (object[])v) rows.Add((Dictionary<string, object>)o);
+            if (string.IsNullOrEmpty(npk)) break;
+            next = "&NextPartitionKey=" + Uri.EscapeDataString(npk) + (string.IsNullOrEmpty(nrk) ? "" : "&NextRowKey=" + Uri.EscapeDataString(nrk));
+        }
+        return rows;
+    }
+
+    public static void Delete(string sasUrl, string stationId)
+    {
+        string baseUrl, query;
+        Split(sasUrl, out baseUrl, out query);
+        HttpWebRequest req = Request(baseUrl + "stations(PartitionKey='station',RowKey='" + Uri.EscapeDataString(stationId) + "')?" + query, "DELETE");
+        req.Headers["If-Match"] = "*";
+        try { using (WebResponse resp = req.GetResponse()) { } }
+        catch (WebException ex) { throw new Exception(Describe(ex)); }
     }
 }
