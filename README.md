@@ -60,6 +60,10 @@ KioskAdmin.exe release bin\KioskUser.exe --url https://example.com
 
 Upload `publish\stable\*` to `stable/`. Details: [docs/SUPPLIER-GUIDE.txt](docs/SUPPLIER-GUIDE.txt).
 
+## License
+
+MIT, see [LICENSE](LICENSE).
+
 ## Limits
 
 The Ctrl+Alt+Del screen itself and the power button cannot be blocked by any program. The kiosk deters casual users at a public station; it is not a replacement for Windows Assigned Access on managed devices.

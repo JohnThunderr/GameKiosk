@@ -1,6 +1,7 @@
 GAMEKIOSK 2.3 - SUPPLIER GUIDE (updates and password recovery)
 ==============================================================
-For the supplier only. Never give KioskAdmin.exe or kioskadmin-private.xml to anyone.
+The one secret is kioskadmin-private.xml: never upload, send or share it.
+KioskAdmin.exe and all source code are public and harmless without that key.
 
 
 1. THE TWO PROGRAMS
@@ -9,7 +10,7 @@ KioskUser.exe    Customer program. Installs and runs the kiosk on each game stat
                  Install folder on the station: %LOCALAPPDATA%\KioskUser
                  Downloads signed updates and unlock approvals from GitHub.
 KioskAdmin.exe   Your office tool. Creates keys, signs new versions, website changes
-                 and password approvals. Stays in your office.
+                 and password approvals. Runs on your office PC; customers do not need it.
 
 Source code: KioskUser.cs + Signing.cs = KioskUser.exe
              KioskAdmin.cs + Signing.cs = KioskAdmin.exe
@@ -20,8 +21,8 @@ Source code: KioskUser.cs + Signing.cs = KioskUser.exe
 File                     Created by            Goes to
 KioskUser.exe            supplied              customer station (installation)
 update-key.pub           KioskAdmin keygen     customer station, next to KioskUser.exe
-kioskadmin-private.xml   KioskAdmin keygen     YOUR OFFICE ONLY - back up offline
-KioskAdmin.exe           supplied              YOUR OFFICE ONLY
+kioskadmin-private.xml   KioskAdmin keygen     YOUR OFFICE PC ONLY - plus one offline backup
+KioskAdmin.exe           build.cmd / Release   your office PC (public, not secret)
 
 
 3. ONE-TIME SETUP (office)
