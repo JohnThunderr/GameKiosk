@@ -8,4 +8,4 @@ Current signed release, read by every installed station:
 | `manifest.txt` | Version, serial, SHA-256 of the program, website |
 | `manifest.sig` | RSA signature of `manifest.txt` |
 
-Created with `KioskAdmin.exe release` and uploaded here. Stations ignore anything not signed with the supplier key.
+Published by KioskAdmin (Publish tab). Stations ignore anything not signed with the supplier key.

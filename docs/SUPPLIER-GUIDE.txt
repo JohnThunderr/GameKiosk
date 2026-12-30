@@ -1,119 +1,93 @@
-GAMEKIOSK 1.0 - SUPPLIER GUIDE (updates and password recovery)
-==============================================================
+GAMEKIOSK 1.0 - SUPPLIER GUIDE
+==============================
 The one secret is kioskadmin-private.xml: never upload, send or share it.
-KioskAdmin.exe and all source code are public and harmless without that key.
+Everything else (programs, source code, update-key.pub) is public.
 
 
 1. THE TWO PROGRAMS
 -------------------
-KioskUser.exe    Customer program. Installs and runs the kiosk on each game station.
+KioskUser.exe    Stations. Installer and kiosk in one file. Your public key is built in.
                  Install folder on the station: %LOCALAPPDATA%\KioskUser
-                 Downloads signed updates and unlock approvals from GitHub.
-KioskAdmin.exe   Your office tool. Creates keys, signs new versions, website changes
-                 and password approvals. Runs on your office PC; customers do not need it.
-
-Source code: KioskUser.cs + Signing.cs = KioskUser.exe
-             KioskAdmin.cs + Signing.cs = KioskAdmin.exe
+KioskAdmin.exe   Your office PC. Window with three tabs: Unlock station, Publish, Settings.
+                 Signs everything with your private key and uploads it to GitHub itself.
 
 
-2. FILES AND WHERE THEY GO
---------------------------
-File                     Created by            Goes to
-KioskUser.exe            supplied              customer station (installation)
-update-key.pub           KioskAdmin keygen     customer station, next to KioskUser.exe
-kioskadmin-private.xml   KioskAdmin keygen     YOUR OFFICE PC ONLY - plus one offline backup
-KioskAdmin.exe           build.cmd / Release   your office PC (public, not secret)
+2. ONE-TIME SETUP OF KIOSKADMIN
+-------------------------------
+a) Put KioskAdmin.exe and kioskadmin-private.xml in one folder, e.g. C:\KioskAdmin.
+   Keep one offline copy of kioskadmin-private.xml (USB stick in a safe place).
+
+b) Create a GitHub access token (only for KioskAdmin on your PC):
+   GitHub -> your picture -> Settings -> Developer settings -> Personal access tokens ->
+   Fine-grained tokens -> Generate new token
+     Token name:          KioskAdmin
+     Expiration:          1 year (calendar reminder to renew it)
+     Repository access:   Only select repositories -> GameKiosk
+     Permissions:         Repository permissions -> Contents -> Read and write
+   Generate, copy the token.
+
+c) Start KioskAdmin.exe -> Settings tab:
+     Repository: JohnThunderr/GameKiosk   Branch: main
+     Paste the token -> "Save and test" -> Activity shows "OK: write access ..."
+     Signing key: check it says "Key found" (Browse to kioskadmin-private.xml if not).
+   The token is stored encrypted for your Windows user only.
+
+d) Turn on two-factor authentication for the GitHub account.
 
 
-3. ONE-TIME SETUP (office)
---------------------------
-a) GitHub: repository JohnThunderr/GameKiosk (public),
-   branch "main".
-   (Another name or account requires a rebuild of KioskUser.exe.)
-   Repository layout:
-     README.md, build.cmd   overview and build script
-     src/                   source code
-     docs/                  this guide
-     stable/                current release: KioskUser.exe, manifest.txt, manifest.sig
-     unlock/                temporary password approvals
-     .gitignore             keeps private keys and build output out of the repository
-
-b) Protect the account: GitHub -> Settings -> Password and authentication ->
-   enable two-factor authentication.
-
-c) In a folder only you use (e.g. C:\KioskAdmin), NOT inside the repository folder:
-     KioskAdmin.exe keygen
-   kioskadmin-private.xml  SECRET. If lost: no more updates or unlocks for installed
-                           stations. If leaked: anyone can push software to every station.
-   update-key.pub          Public. Copy next to KioskUser.exe for every installation.
-                           May also be committed to the repository.
-
-d) Install each station with KioskUser.exe + update-key.pub in the same folder.
-   The setup window shows "Automatic updates: on" and the Station ID.
-   Record the Station ID per customer and location.
-
-
-4. PUBLIC REPOSITORY - WHO CAN DO WHAT
---------------------------------------
-Anyone:      view, download, clone and fork (copy to their own account).
-             Open issues and pull requests (suggestions) - nothing changes until you merge.
-Only you:    change files in GameKiosk. Nobody gets write access unless you add them as
-             a collaborator (Settings -> Collaborators).
-Optional:    Settings -> General -> Features: untick Issues.
-             Settings -> Moderation options -> Interaction limits: limit to prior
-             contributors (renewable, up to 6 months) to stop strangers' pull requests.
-Even if someone took over the account, the stations accept only files signed with
-your private key, which is not on GitHub.
-
-
-5. PUBLISHING A NEW PROGRAM VERSION
------------------------------------
-   KioskAdmin.exe release KioskUser.exe --url <current website>
-   -> publish\stable\KioskUser.exe, manifest.txt, manifest.sig
-   Upload these three files to the repository folder "stable"
-   (GitHub: Add file -> Upload files; replace the existing ones; Commit).
-
-   Only a HIGHER version number is installed (it is read from the exe).
-   Stations check 1 minute after start, then every 6 hours, download in the background,
-   and install at the next start or at 05:00 if the PC runs overnight.
-   If the new version does not start within 90 seconds, the station returns to the
-   previous version by itself.
-
-
-6. CHANGING THE WEBSITE
------------------------
-   KioskAdmin.exe release KioskUser.exe --url https://new-address
-   Same exe (same version) if only the website changes. Upload as in 5.
-   Stations switch at the next start or at 05:00.
-   Always give --url with every release, so each release states the website.
-
-
-7. FORGOTTEN UNLOCK PASSWORD
-----------------------------
+3. DAILY USE
+------------
+Forgotten station password (station has internet):
    Staff: Ctrl+Shift+F12 -> "Forgot password?" -> read you the 6-character Station ID.
-          Keep that window open (it waits up to 30 minutes).
-   You:   KioskAdmin.exe unlock K7Q2MX
-          -> publish\unlock\K7Q2MX.txt and K7Q2MX.sig
-          Upload both to the repository folder "unlock".
-   The station unlocks within 30 s to 5 min (GitHub caches files up to 5 min) and
-   opens the setup window: staff enter a new password and click Install / Update.
-   Each approval works once, for that station only, and expires after 24 h
-   (change with --hours 1-168). Delete the files from "unlock" afterwards.
-   Needs internet. Without internet: Safe Mode route (staff instructions, section 6).
+   You:   Unlock station tab -> type the Station ID -> "Approve unlock".
+   The station unlocks within about 5 minutes and opens setup for a new password.
+   Each approval works once, for that station only, and expires (24 h by default).
+   Now and then: "Remove old approvals".
+
+Forgotten station password (no internet) - master password:
+   Give staff the master password. It unlocks any station and opens setup, where
+   they set a new station password. Afterwards change the master password (Publish tab).
+
+Change the website:
+   Publish tab -> edit "Website" -> "Publish website / master password".
+
+Set or change the master password:
+   Publish tab -> tick "Change the master password" -> type it twice ->
+   "Publish website / master password".
+   Stations learn it at their next online check (at start and every 6 hours).
+   A new station knows it only after it has been online once.
+
+New program version:
+   Publish tab -> Browse to the new KioskUser.exe (the version number must be higher
+   than the one on the stations) -> "Publish new version".
+   Stations download it within 6 hours and install it at their next start or at 05:00.
+   If it fails to start within 90 seconds, a station returns to the previous version.
 
 
-8. UPDATING A STATION BY HAND (fallback)
-----------------------------------------
-   Staff unlock, run the new KioskUser.exe (with update-key.pub beside it), leave both
-   password fields EMPTY, click Install / Update. Website and password are kept.
+4. INSTALLING A STATION
+-----------------------
+Staff download the installer with the green button on the repository page
+(or copy KioskUser.exe by USB). Only KioskUser.exe is needed.
+Staff instructions: INSTALL.txt in the download.
 
 
-9. SECURITY NOTES
+5. PUBLIC REPOSITORY - WHO CAN DO WHAT
+--------------------------------------
+Anyone:      view, download, clone and fork. Open issues and pull requests (suggestions);
+             nothing changes until you merge.
+Only you:    change files in GameKiosk (unless you add collaborators).
+Optional:    Settings -> General -> Features: untick Issues.
+             Settings -> Moderation options -> Interaction limits.
+Even with the GitHub account taken over, stations accept only files signed with your
+private key, which is not on GitHub.
+
+
+6. SECURITY NOTES
 -----------------
- - Stations accept only files signed with your private key.
- - Older signed releases cannot be replayed: each release has a serial number and a
-   station never goes back to a lower one.
- - The repository contains no secrets. Never commit kioskadmin-private.xml.
- - KioskUser also supports a private repository with a read-only access token
-   (github-token.txt next to KioskUser.exe; KioskAdmin release --token-file).
-   Not used while the repository is public.
+ - Stations accept only releases and approvals signed with your private key.
+ - Older releases cannot be replayed: each release has a serial number and a station
+   never goes back to a lower one.
+ - The master password is stored on stations only as a slow (PBKDF2) hash. Anyone who
+   knows the master password can unlock every station: change it after giving it out.
+ - Lost private key: "Create new key" in KioskAdmin, rebuild KioskUser with the new
+   update-key.pub (src/KioskUser.cs, EmbeddedPublicKey), reinstall every station.
