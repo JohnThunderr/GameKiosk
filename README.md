@@ -1,5 +1,9 @@
 # GameKiosk
 
+[![Download for game stations](https://img.shields.io/badge/Download-Game%20station%20installer-2ea44f?style=for-the-badge)](https://github.com/JohnThunderr/GameKiosk/releases/latest/download/GameKiosk-Station.zip)
+
+**Staff:** click the button, then follow `INSTALL.txt` in the downloaded zip. A station needs this only once; afterwards it updates itself.
+
 Turns a Windows 10/11 PC into a locked game station: one website runs full screen in Edge or Chrome kiosk mode, players cannot leave it, and staff unlock it with a key combination and password. Stations update themselves from this repository using signed releases.
 
 ## Components
