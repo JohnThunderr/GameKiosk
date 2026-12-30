@@ -1,0 +1,6 @@
+Type=Release
+Version=2.3.0
+Serial=1798610063
+Published=2026-12-30T05:54:23Z
+ExeSha256=82e9d753c127f5b71d8077715fc015dccf2e077568a700d928be087dffed3f8b
+Url=https://nfsu2.xyz
