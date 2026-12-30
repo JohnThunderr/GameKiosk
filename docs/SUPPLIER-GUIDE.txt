@@ -1,4 +1,4 @@
-GAMEKIOSK 2.3 - SUPPLIER GUIDE (updates and password recovery)
+GAMEKIOSK 1.0 - SUPPLIER GUIDE (updates and password recovery)
 ==============================================================
 The one secret is kioskadmin-private.xml: never upload, send or share it.
 KioskAdmin.exe and all source code are public and harmless without that key.

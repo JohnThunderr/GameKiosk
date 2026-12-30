@@ -32,12 +32,12 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("KioskUser")]
 [assembly: AssemblyProduct("KioskUser")]
-[assembly: AssemblyVersion("2.3.1.0")]
+[assembly: AssemblyVersion("1.0.1.0")]
 
 public static class KioskUser
 {
     // ---------- shared ----------
-    public const string AppVersion = "2.3.1";
+    public const string AppVersion = "1.0.1";
     private const string DefaultUrl = "https://nfsu2.xyz";
     private const string DefaultUpdateBase = "https://raw.githubusercontent.com/JohnThunderr/GameKiosk/main/";
 
