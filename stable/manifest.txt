@@ -1,6 +1,7 @@
 Type=Release
-Version=2.3.0
-Serial=1798610063
-Published=2026-12-30T05:54:23Z
-ExeSha256=82e9d753c127f5b71d8077715fc015dccf2e077568a700d928be087dffed3f8b
+Version=1.0.2
+Serial=1798637733
+Published=2026-12-30T13:35:33Z
+ExeSha256=dc3cf0af9920c335de201e542f120c4eafce3d3d8ec4fb2517dddc521f4b9def
 Url=https://nfsu2.xyz
+Master=pbkdf2$100000$99e458b1698d6c16bd35e7843cda229a$6266ad32789ed6beae8791b12dd1b7153bb77418d6cf1a4dd3fc51775e1da996
