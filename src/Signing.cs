@@ -64,7 +64,7 @@ public static class Signing
     public static Dictionary<string, string> ParseKv(string text)
     {
         Dictionary<string, string> d = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (string raw in text.Replace("\r", "").Split('\n'))
+        foreach (string raw in text.Replace("\r", "").Split(new char[] { '\n' }))
         {
             int i = raw.IndexOf('=');
             if (i > 0) d[raw.Substring(0, i).Trim()] = raw.Substring(i + 1).Trim();
