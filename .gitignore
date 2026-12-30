@@ -1,0 +1,8 @@
+# Signing keys must never be committed
+*private*.xml
+*.key
+github-token.txt
+
+# Build and KioskAdmin output
+bin/
+publish/
