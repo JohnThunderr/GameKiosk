@@ -11,6 +11,7 @@
 //  - While locked, hides Task Manager, Lock, Change password and Sign out (Ctrl+Alt+Del screen)
 //  - Hides the taskbar and keeps the browser covering the whole screen (also after a Windows lock/unlock)
 //  - Ctrl+Shift+F12 opens the unlock prompt; the right password gives the normal desktop back
+//  - Master password (set by the supplier through a signed release) also unlocks, without internet
 //  - "Forgot password?" shows the Station ID; a signed approval from the supplier unlocks it
 //  - Checks a GitHub folder for signed updates (program and/or website); installs at next start or 05:00
 //  - Writes events and errors to kiosk.log next to the exe
@@ -32,12 +33,14 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("KioskUser")]
 [assembly: AssemblyProduct("KioskUser")]
-[assembly: AssemblyVersion("1.0.1.0")]
+[assembly: AssemblyVersion("1.0.2.0")]
 
 public static class KioskUser
 {
     // ---------- shared ----------
-    public const string AppVersion = "1.0.1";
+    public const string AppVersion = "1.0.2";
+    // Supplier's public signing key (from KioskAdmin). Only files signed with the matching private key are accepted.
+    private const string EmbeddedPublicKey = "<RSAKeyValue><Modulus>1Acb/QG3f+kr55LkIibunQacLcr2U3r7/AsQmcUbZjXy9MdvF8nZbsMj5HBw6BnTBji9Eqg6kaMclGMS3I895qvia/RPKTJO8zUjM0bFwhMwfoAuBsb33161EXhS0DYTa184MrIlj0TeSX0TisCgPbHFU2Ay2vnIfFNKCgBtHQttq38qdoS9zcElMs1PqV2X1NGm2mTrlYlU3c2RMLaGN4fhciGNebNWZWq8y4yzWOxt+X0uVm6fJSp8+ToQdBZCCvbwhYihKckgoqPDK5ygha1M4rFYF9g+Bf4/EUWVgnY8xlsaDCEcGGX7F1mVrKoDGaESWzuRcOecIA7K3l0eiQ==</Modulus><Exponent>AQAB</Exponent></RSAKeyValue>";
     private const string DefaultUrl = "https://nfsu2.xyz";
     private const string DefaultUpdateBase = "https://raw.githubusercontent.com/JohnThunderr/GameKiosk/main/";
 
@@ -49,15 +52,14 @@ public static class KioskUser
     private static string InstalledExe { get { return Path.Combine(InstallDir, "KioskUser.exe"); } }
     private static string BackupExe { get { return Path.Combine(InstallDir, "KioskUser.old.exe"); } }
     private static string ConfigPath { get { return Path.Combine(InstallDir, "kiosk.cfg"); } }
-    private static string PubKeyPath { get { return Path.Combine(InstallDir, "update-key.pub"); } }
-    private static string UpdateDir { get { return Path.Combine(InstallDir, "update"); } }
+        private static string UpdateDir { get { return Path.Combine(InstallDir, "update"); } }
     private static string StagedManifest { get { return Path.Combine(UpdateDir, "manifest.txt"); } }
     private static string StagedSig { get { return Path.Combine(UpdateDir, "manifest.sig"); } }
     private static string StagedExe { get { return Path.Combine(UpdateDir, "KioskUser.new.exe"); } }
     private static string HealthyFlag { get { return Path.Combine(UpdateDir, "healthy.flag"); } }
     private static string ShortcutPath { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "Start kiosk.lnk"); } }
 
-    private static readonly string[] ConfigOrder = { "Url", "Browser", "Salt", "Hash", "StationId", "UpdateBase", "GitHubToken", "LastSerial", "UsedNonces" };
+    private static readonly string[] ConfigOrder = { "Url", "Browser", "Salt", "Hash", "StationId", "UpdateBase", "GitHubToken", "Master", "LastSerial", "UsedNonces" };
 
     [STAThread]
     public static void Main(string[] args)
@@ -257,8 +259,6 @@ public static class KioskUser
         string browser = FindBrowser();
         Dictionary<string, string> existing = ReadConfig();
         bool hasPassword = Signing.Get(existing, "Hash").Length > 0;
-        string keyBeside = Path.Combine(Path.GetDirectoryName(self), "update-key.pub");
-        bool updatesOn = File.Exists(keyBeside) || File.Exists(PubKeyPath);
         bool privateRepo = File.Exists(Path.Combine(Path.GetDirectoryName(self), "github-token.txt")) || Signing.Get(existing, "GitHubToken").Length > 0;
 
         Form f = new Form();
@@ -287,7 +287,7 @@ public static class KioskUser
 
         Label lInfo = new Label(); lInfo.SetBounds(14, y, 390, 54);
         string info = browser != null ? "Browser: " + browser : "No Edge or Chrome found. Install one of them first.";
-        info += "\nAutomatic updates: " + (updatesOn ? "on" + (privateRepo ? " (private repository)" : "") : "off (update-key.pub not found next to setup)");
+        info += "\nAutomatic updates: on" + (privateRepo ? " (private repository)" : "");
         if (Signing.Get(existing, "StationId").Length > 0) info += "\nStation ID: " + existing["StationId"];
         lInfo.Text = info;
         lInfo.ForeColor = browser != null ? SystemColors.GrayText : Color.Firebrick;
@@ -348,9 +348,6 @@ public static class KioskUser
         StopRunningKiosk();
 
         if (!SamePath(self, InstalledExe)) File.Copy(self, InstalledExe, true);
-
-        string keyBeside = Path.Combine(Path.GetDirectoryName(self), "update-key.pub");
-        if (File.Exists(keyBeside) && !SamePath(keyBeside, PubKeyPath)) File.Copy(keyBeside, PubKeyPath, true);
 
         Dictionary<string, string> cfg = ReadConfig();
         cfg["Url"] = url;
@@ -471,6 +468,7 @@ public static class KioskUser
     private static IntPtr _browserWnd = IntPtr.Zero;
     private static DateTime _nextAttempt = DateTime.MinValue;
     private static string _browser, _procName, _url, _dataDir, _salt, _hash, _stationId, _updateBase, _pubKey, _token;
+    private static volatile string _master;
 
     private static void RunKiosk(bool updatedStart)
     {
@@ -499,14 +497,15 @@ public static class KioskUser
         _updateBase = Signing.Get(cfg, "UpdateBase");
         if (_updateBase.Length == 0) _updateBase = DefaultUpdateBase;
         if (!_updateBase.EndsWith("/")) _updateBase += "/";
-        _pubKey = File.Exists(PubKeyPath) ? File.ReadAllText(PubKeyPath) : null;
+        _pubKey = EmbeddedPublicKey;
+        _master = Signing.Get(cfg, "Master");
         _token = Signing.Get(cfg, "GitHubToken");
         _procName = Path.GetFileNameWithoutExtension(_browser);
         _dataDir = Path.Combine(InstallDir, "BrowserData");
         _myPid = Process.GetCurrentProcess().Id;
         _startedAt = DateTime.Now;
         _updatedStart = updatedStart;
-        Log("KioskUser " + AppVersion + " started, station=" + _stationId + ", updates=" + (_pubKey != null ? "on" : "off"));
+        Log("KioskUser " + AppVersion + " started, station=" + _stationId + ", master password=" + (_master.Length > 0 ? "set" : "not set yet"));
 
         SetUserRestrictions(true);
         SetTaskbarHidden(true);
@@ -777,6 +776,9 @@ public static class KioskUser
             long last = ParseLong(Signing.Get(ReadConfig(), "LastSerial"));
             if (serial <= last || serial <= StagedSerial()) return;   // nothing new
 
+            string newMaster = Signing.Get(m, "Master");
+            if (newMaster.Length > 0 && newMaster != _master) { _master = newMaster; Log("Master password updated by release " + serial); }
+
             Directory.CreateDirectory(UpdateDir);
             string version = Signing.Get(m, "Version");
             if (Signing.IsNewer(version, AppVersion))
@@ -826,6 +828,8 @@ public static class KioskUser
             string newBase = Signing.Get(m, "UpdateBase");
             if (newBase.Length > 0 && newBase.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
             { cfg["UpdateBase"] = newBase; _updateBase = newBase.EndsWith("/") ? newBase : newBase + "/"; }
+            string masterFromRelease = Signing.Get(m, "Master");
+            if (masterFromRelease.Length > 0) { cfg["Master"] = masterFromRelease; _master = masterFromRelease; }
             string newToken = Signing.Get(m, "Token");
             if (newToken.Length > 0 && newToken != _token) { cfg["GitHubToken"] = newToken; _token = newToken; Log("Repository access token replaced by update"); }
             cfg["LastSerial"] = serial.ToString(CultureInfo.InvariantCulture);
@@ -906,7 +910,7 @@ public static class KioskUser
     private static void ShowUnlock()
     {
         _dialogOpen = true;
-        bool ok = false, forgot = false;
+        bool ok = false, forgot = false, masterUsed = false;
         try
         {
             using (Form f = new Form())
@@ -922,7 +926,7 @@ public static class KioskUser
                 Button bOk = new Button(); bOk.Text = "Unlock"; bOk.DialogResult = DialogResult.OK; bOk.SetBounds(132, 72, 75, 26);
                 Button bCancel = new Button(); bCancel.Text = "Cancel"; bCancel.DialogResult = DialogResult.Cancel; bCancel.SetBounds(213, 72, 75, 26);
                 f.Controls.AddRange(new Control[] { l, t, bOk, bCancel });
-                if (_pubKey != null && _stationId.Length > 0)
+                if (_stationId.Length > 0)
                 {
                     LinkLabel lnk = new LinkLabel(); lnk.Text = "Forgot password?"; lnk.SetBounds(12, 110, 140, 20);
                     lnk.LinkClicked += delegate { forgot = true; f.DialogResult = DialogResult.Abort; };
@@ -943,6 +947,7 @@ public static class KioskUser
                 if (f.ShowDialog() == DialogResult.OK)
                 {
                     ok = HashPassword(_salt, t.Text) == _hash;
+                    if (!ok && !string.IsNullOrEmpty(_master) && Signing.VerifyMaster(t.Text, _master)) { ok = true; masterUsed = true; }
                     if (!ok) { _nextAttempt = DateTime.Now.AddSeconds(5); Log("Wrong unlock password"); }
                 }
                 close.Stop(); close.Dispose();
@@ -950,7 +955,13 @@ public static class KioskUser
         }
         finally { _dialogOpen = false; }
 
-        if (ok) Unlock();
+        if (masterUsed)
+        {
+            Log("Unlocked with the master password - opening setup to set a new station password");
+            try { Process.Start(InstalledExe, "/setup"); } catch { }
+            Unlock();
+        }
+        else if (ok) Unlock();
         else if (forgot) ShowRecovery();
     }
 
